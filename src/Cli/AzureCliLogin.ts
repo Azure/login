@@ -3,8 +3,12 @@ import { LoginConfig } from "../common/LoginConfig";
 import { ExecOptions } from '@actions/exec/lib/interfaces';
 import * as core from '@actions/core';
 import * as io from '@actions/io';
+import { isAzureCliVersionAtLeast, parseAzureCliVersion } from './AzureCliVersion';
 
 export class AzureCliLogin {
+    // The first Azure CLI release with '--federated-credential-provider'.
+    static readonly MIN_AZ_VERSION_FOR_FEDERATED_CREDENTIAL_PROVIDER = "2.95.0";
+
     loginConfig: LoginConfig;
     azPath: string;
     loginOptions: ExecOptions;
@@ -20,16 +24,7 @@ export class AzureCliLogin {
         this.azPath = await io.which("az", true);
         core.debug(`Azure CLI path: ${this.azPath}`);
 
-        let output: string = "";
-        const execOptions: any = {
-            listeners: {
-                stdout: (data: Buffer) => {
-                    output += data.toString();
-                }
-            }
-        };
-
-        await this.executeAzCliCommand(["version"], true, execOptions);
+        const output = await this.getAzCliOutput(["version"]);
         core.debug(`Azure CLI version used:\n${output}`);
         try {
             this.azVersion = JSON.parse(output)["azure-cli"];
@@ -108,25 +103,47 @@ export class AzureCliLogin {
     }
 
     async loginWithOIDC(args: string[]) {
+        if (this.loginConfig.refreshFederatedToken) {
+            await this.loginWithFederatedCredentialProvider(args);
+            return;
+        }
         await this.loginConfig.getFederatedToken();
         args.push("--federated-token", this.loginConfig.federatedToken);
         await this.callCliLogin(args, 'OIDC');
     }
 
-    async loginWithUserAssignedIdentity(args: string[]) {
-        let azcliMinorVersion = 0;
-        try {
-            azcliMinorVersion = parseInt(this.azVersion.split('.')[1], 10);
+    // Azure CLI requests a new GitHub OIDC token whenever it needs one, so long-running jobs don't hit AADSTS700024.
+    async loginWithFederatedCredentialProvider(args: string[]) {
+        if (!await this.isFederatedCredentialProviderSupported()) {
+            throw new Error(`'refresh-federated-token' requires Azure CLI ${AzureCliLogin.MIN_AZ_VERSION_FOR_FEDERATED_CREDENTIAL_PROVIDER} or later, which supports '--federated-credential-provider'. The installed version is '${this.azVersion}'. Upgrade Azure CLI or remove 'refresh-federated-token'.`);
         }
-        catch (error) {
-            core.warning("Failed to parse the minor version of Azure CLI. Assuming the version is less than 2.69.0");
+        // Only fetched to log the token details used for troubleshooting and to report a missing
+        // 'id-token: write' permission early. It isn't passed to Azure CLI.
+        await this.loginConfig.getFederatedToken();
+        args.push("--federated-credential-provider", "github");
+        await this.callCliLogin(args, 'OIDC with refreshed federated tokens');
+    }
+
+    async isFederatedCredentialProviderSupported(): Promise<boolean> {
+        // The version from 'az version' is enough for released versions, without starting another az process.
+        if (isAzureCliVersionAtLeast(this.azVersion, AzureCliLogin.MIN_AZ_VERSION_FOR_FEDERATED_CREDENTIAL_PROVIDER)) {
+            return true;
+        }
+        // Development builds and backports can include the option under an older version number.
+        const help = await this.getAzCliOutput(["login", "--help"]);
+        return help.includes("--federated-credential-provider");
+    }
+
+    async loginWithUserAssignedIdentity(args: string[]) {
+        if (!parseAzureCliVersion(this.azVersion)) {
+            core.warning("Failed to parse the Azure CLI version. Assuming the version is less than 2.69.0");
         }
         //From Azure-cli v2.69.0, `--username` is replaced with `--client-id`, `--object-id` or `--resource-id`: https://github.com/Azure/azure-cli/pull/30525
-        if (azcliMinorVersion < 69) {
-            args.push("--username", this.loginConfig.servicePrincipalId);
+        if (isAzureCliVersionAtLeast(this.azVersion, "2.69.0")) {
+            args.push("--client-id", this.loginConfig.servicePrincipalId);
         }
         else {
-            args.push("--client-id", this.loginConfig.servicePrincipalId);
+            args.push("--username", this.loginConfig.servicePrincipalId);
         }
         await this.callCliLogin(args, 'user-assigned managed identity');
     }
@@ -160,6 +177,19 @@ export class AzureCliLogin {
         execOptions: any = {}) {
         execOptions.silent = !!silent;
         await exec.exec(`"${this.azPath}"`, args, execOptions);
+    }
+
+    async getAzCliOutput(args: string[]): Promise<string> {
+        let output = "";
+        const execOptions: any = {
+            listeners: {
+                stdout: (data: Buffer) => {
+                    output += data.toString();
+                }
+            }
+        };
+        await this.executeAzCliCommand(args, true, execOptions);
+        return output;
     }
 }
 

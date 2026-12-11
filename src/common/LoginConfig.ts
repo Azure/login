@@ -14,6 +14,8 @@ export class LoginConfig {
         LoginConfig.AUTH_TYPE_SERVICE_PRINCIPAL,
         LoginConfig.AUTH_TYPE_IDENTITY]);
 
+    static readonly DEFAULT_AUDIENCE = "api://AzureADTokenExchange";
+
     authType: string;
     servicePrincipalId: string;
     servicePrincipalSecret: string;
@@ -27,6 +29,7 @@ export class LoginConfig {
     federatedToken: string;
     maxContextPopulation: string;
     maskClientId: boolean;
+    refreshFederatedToken: boolean;
 
     async initialize() {
         this.environment = core.getInput("environment").toLowerCase();
@@ -44,6 +47,7 @@ export class LoginConfig {
         this.audience = core.getInput('audience', { required: false });
         this.federatedToken = null;
         this.maxContextPopulation = core.getInput('max-context-population', { required: false }).trim();
+        this.refreshFederatedToken = core.getInput('refresh-federated-token').toLowerCase() === "true";
 
         this.maskClientId = core.getInput('mask-client-id').toLowerCase() !== "false";
         if (this.maskClientId) {
@@ -112,6 +116,9 @@ export class LoginConfig {
         if (!this.subscriptionId && !this.allowNoSubscriptionsLogin) {
             throw new Error("Ensure 'subscription-id' is supplied or 'allow-no-subscriptions' is 'true'.");
         }
+        if (this.refreshFederatedToken) {
+            this.validateRefreshFederatedToken();
+        }
         if (this.maxContextPopulation) {
             // Validate the raw string (not Number(), which accepts 1e3/0x10/5.0
             // and out-of-range values that PowerShell's [int] then rejects).
@@ -124,6 +131,20 @@ export class LoginConfig {
             if (!this.enableAzPSSession) {
                 core.warning("'max-context-population' is only applied when 'enable-AzPSSession' is 'true'. It has no effect on Azure CLI login and will be ignored.");
             }
+        }
+    }
+
+    // Azure CLI only supports '--federated-credential-provider github' for OIDC in public Azure with the default
+    // audience. Fail here rather than fall back to '--federated-token', which would fail later in the job.
+    private validateRefreshFederatedToken() {
+        if (this.authType !== LoginConfig.AUTH_TYPE_SERVICE_PRINCIPAL || this.servicePrincipalSecret) {
+            throw new Error("'refresh-federated-token' is only supported for OIDC login with 'client-id' and 'tenant-id', not a client secret or managed identity.");
+        }
+        if (this.environment !== "azurecloud") {
+            throw new Error(`'refresh-federated-token' is only supported when 'environment' is 'azurecloud', not '${this.environment}'.`);
+        }
+        if (this.audience && this.audience !== LoginConfig.DEFAULT_AUDIENCE) {
+            throw new Error(`'refresh-federated-token' only supports the default 'audience' '${LoginConfig.DEFAULT_AUDIENCE}'.`);
         }
     }
 

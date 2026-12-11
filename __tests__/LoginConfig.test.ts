@@ -436,4 +436,59 @@ describe("LoginConfig Test", () => {
         expect(loginConfig.maxContextPopulation).toBe('');
     });
 
+    async function initWithRefreshFederatedToken(overrides: { [name: string]: string } = {}) {
+        const inputs: { [name: string]: string } = {
+            'environment': 'azurecloud',
+            'enable-AzPSSession': 'false',
+            'allow-no-subscriptions': 'true',
+            'auth-type': 'SERVICE_PRINCIPAL',
+            'tenant-id': 'tenant-id',
+            'client-id': 'client-id',
+            'refresh-federated-token': 'true',
+            ...overrides
+        };
+        for (const name in inputs) {
+            setEnv(name, inputs[name]);
+        }
+        const loginConfig = new LoginConfig();
+        await loginConfig.initialize();
+        return loginConfig;
+    }
+
+    test('refresh-federated-token is off by default', async () => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'refresh-federated-token': '' });
+        loginConfig.validate();
+        expect(loginConfig.refreshFederatedToken).toBeFalsy();
+    });
+
+    test.each(['', 'api://AzureADTokenExchange'])('validate accepts refresh-federated-token with OIDC in azurecloud and audience=%s', async (audience) => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'audience': audience });
+        loginConfig.validate();
+        expect(loginConfig.refreshFederatedToken).toBeTruthy();
+    });
+
+    test.each(['azureusgovernment', 'azurechinacloud', 'azurestack'])('validate rejects refresh-federated-token with environment=%s', async (environment) => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'environment': environment });
+        testValidateWithErrorMessage(loginConfig, `'refresh-federated-token' is only supported when 'environment' is 'azurecloud', not '${environment}'.`);
+    });
+
+    test('validate rejects refresh-federated-token with a custom audience', async () => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'audience': 'api://custom-audience' });
+        testValidateWithErrorMessage(loginConfig, "'refresh-federated-token' only supports the default 'audience' 'api://AzureADTokenExchange'.");
+    });
+
+    test('validate rejects refresh-federated-token with a client secret', async () => {
+        const loginConfig = await initWithRefreshFederatedToken({
+            'tenant-id': '',
+            'client-id': '',
+            'creds': JSON.stringify({ clientId: 'client-id', clientSecret: 'client-secret', tenantId: 'tenant-id' })
+        });
+        testValidateWithErrorMessage(loginConfig, "'refresh-federated-token' is only supported for OIDC login");
+    });
+
+    test('validate rejects refresh-federated-token with managed identity', async () => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'auth-type': 'IDENTITY', 'client-id': '' });
+        testValidateWithErrorMessage(loginConfig, "'refresh-federated-token' is only supported for OIDC login");
+    });
+
 });

@@ -19,6 +19,7 @@
     - [`environment`](#environment)
     - [`allow-no-subscriptions`](#allow-no-subscriptions)
     - [`audience`](#audience)
+    - [`refresh-federated-token`](#refresh-federated-token)
     - [`auth-type`](#auth-type)
     - [`max-context-population`](#max-context-population)
   - [Workflow Examples](#workflow-examples)
@@ -158,6 +159,7 @@ uses: azure/login@<full-length-commit-sha> # v3.0.2
 |environment|false|string|azurecloud|the Azure Cloud environment. For cloud environments other than the public cloud, the `audience` will also need to be updated.|
 |allow-no-subscriptions|false|boolean|false|if login without subscription is allowed|
 |audience|false|string|api://AzureADTokenExchange|the audience to get the JWT ID token from GitHub OIDC provider|
+|refresh-federated-token|false|boolean|false|if Azure CLI requests a new GitHub OIDC token whenever it needs one, instead of reusing the token from login|
 |auth-type|false|string|SERVICE_PRINCIPAL|the auth type|
 |max-context-population|false|integer||only used when `enable-AzPSSession` is `true`; overrides the Azure PowerShell `MaxContextPopulation`. Defaults to the Azure PowerShell default of 25 when unset.|
 |mask-client-id|false|boolean|true|if the `client-id` value is masked in workflow logs|
@@ -266,6 +268,38 @@ Refer to [Login without subscription](#login-without-subscription) for its usage
 ### `audience`
 
 Azure Login Action gets the JWT ID token from GitHub OIDC provider when login with OIDC. The default `audience` is `api://AzureADTokenExchange`. Users can specify a custom `audience`.
+
+### `refresh-federated-token`
+
+By default, the action gets one GitHub OIDC token and logs in to Azure CLI with it. That token is valid for only a few minutes. In long-running jobs, a later Azure CLI command that needs a new access token can fail with `AADSTS700024: Client assertion is not within its valid time range`.
+
+Set `refresh-federated-token` to `true` to log in with `az login --federated-credential-provider github` instead. Azure CLI then requests a new GitHub OIDC token whenever it needs one, and the token isn't saved to disk. The action still logs the `Federated token details` at login, for troubleshooting.
+
+```yaml
+permissions:
+  id-token: write
+  contents: read
+
+steps:
+  - name: Azure login
+    uses: azure/login@v3
+    with:
+      client-id: ${{ vars.AZURE_CLIENT_ID }}
+      tenant-id: ${{ vars.AZURE_TENANT_ID }}
+      subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      refresh-federated-token: true
+```
+
+Requirements:
+
+- OIDC login with `client-id` and `tenant-id`. It isn't supported with `creds`, a client secret or a managed identity.
+- `environment` is `azurecloud`, and `audience` is the default `api://AzureADTokenExchange`.
+- Azure CLI 2.95.0 or later, both on the runner and in any later step that runs Azure CLI. If the runner's Azure CLI is older, the login fails rather than falling back to a token that would expire.
+- The job keeps the `id-token: write` permission, because Azure CLI requests tokens throughout the job.
+
+Later steps that run Azure CLI in a container, such as [Azure CLI Action](https://github.com/Azure/cli), use this login too. By default, that action runs the same Azure CLI version as the runner. If you set its `azcliversion` input, use 2.95.0 or later.
+
+This input only changes the Azure CLI login. The Azure PowerShell login (`enable-AzPSSession: true`) is unchanged.
 
 ### `auth-type`
 
