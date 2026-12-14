@@ -863,7 +863,7 @@ In both cases, set the federated credential Subject to exactly match the `subjec
 
 ### Don't share self-hosted runner hosts
 
-We recommend running jobs that use this action on hosts that aren't shared with untrusted users or other runners, such as GitHub-hosted runners, [ephemeral runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners), or a dedicated VM. On a shared host, other users can get access to your Azure identity whichever login method you use:
+We recommend running jobs that use this action on hosts that aren't shared with untrusted users or other runners, such as GitHub-hosted runners, a dedicated VM, or [ephemeral runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) that each run on a fresh, isolated VM. An ephemeral runner on its own isn't enough: a single-job runner can still share a host with other runners, and GitHub notes that re-using hardware for ephemeral runners can expose information from the environment. On a shared host, other users can get access to your Azure identity whichever login method you use:
 
 - **Client secret or OIDC:** this action passes the credential to `az login` as a command-line argument. By default, Linux lets any local user read another process's command line through `/proc/<pid>/cmdline`. A client secret read this way can be used to sign in as your service principal until it's rotated. OIDC tokens are short-lived, which limits the risk.
 - **Managed identity:** any user or process on the VM can request a token for the VM's managed identity. See [managed identity security boundary](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-use-vm-token).
