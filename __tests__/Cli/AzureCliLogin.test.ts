@@ -47,7 +47,7 @@ describe('AzureCliLogin OIDC login', () => {
         expect(loginConfig.getFederatedToken).toHaveBeenCalledTimes(1);
         expect(callCliLogin).toHaveBeenCalledWith(
             [...baseArgs(), '--federated-credential-provider', 'github'],
-            'OIDC with refreshed federated tokens');
+            'OIDC with --federated-credential-provider github');
         expect(callCliLogin.mock.calls[0][0]).not.toContain('github-id-token');
     });
 
@@ -61,7 +61,7 @@ describe('AzureCliLogin OIDC login', () => {
         expect(executeAzCliCommand).toHaveBeenCalledWith(['login', '--help'], true, expect.anything());
         expect(callCliLogin).toHaveBeenCalledWith(
             [...baseArgs(), '--federated-credential-provider', 'github'],
-            'OIDC with refreshed federated tokens');
+            'OIDC with --federated-credential-provider github');
     });
 
     test('fails instead of falling back when Azure CLI does not support --federated-credential-provider', async () => {

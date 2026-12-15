@@ -31,7 +31,7 @@ inputs:
     required: false
     default: 'api://AzureADTokenExchange'
   refresh-federated-token:
-    description: 'Set this value to true so Azure CLI requests a new GitHub OIDC token whenever it needs one, instead of reusing the token from login. Prevents AADSTS700024 in long-running jobs. Requires OIDC login, environment azurecloud, the default audience, and Azure CLI 2.95.0 or later.'
+    description: 'Set this value to true so Azure CLI requests a new GitHub OIDC ID token whenever it needs one, instead of reusing the one from login. Prevents AADSTS700024 in long-running jobs. Requires OIDC login, environment azurecloud, the default audience, and Azure CLI 2.95.0 or later.'
     required: false
     default: false
   auth-type:

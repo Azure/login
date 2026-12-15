@@ -30,6 +30,7 @@ export class LoginConfig {
     maxContextPopulation: string;
     maskClientId: boolean;
     refreshFederatedToken: boolean;
+    refreshFederatedTokenInput: string;
 
     async initialize() {
         this.environment = core.getInput("environment").toLowerCase();
@@ -47,7 +48,8 @@ export class LoginConfig {
         this.audience = core.getInput('audience', { required: false });
         this.federatedToken = null;
         this.maxContextPopulation = core.getInput('max-context-population', { required: false }).trim();
-        this.refreshFederatedToken = core.getInput('refresh-federated-token').toLowerCase() === "true";
+        this.refreshFederatedTokenInput = core.getInput('refresh-federated-token').trim().toLowerCase();
+        this.refreshFederatedToken = this.refreshFederatedTokenInput === "true";
 
         this.maskClientId = core.getInput('mask-client-id').toLowerCase() !== "false";
         if (this.maskClientId) {
@@ -116,6 +118,10 @@ export class LoginConfig {
         if (!this.subscriptionId && !this.allowNoSubscriptionsLogin) {
             throw new Error("Ensure 'subscription-id' is supplied or 'allow-no-subscriptions' is 'true'.");
         }
+        // A typo such as 'ture' would otherwise turn the input off silently, and the job would fail much later.
+        if (!["", "true", "false"].includes(this.refreshFederatedTokenInput)) {
+            throw new Error(`'refresh-federated-token' must be 'true' or 'false', not '${this.refreshFederatedTokenInput}'.`);
+        }
         if (this.refreshFederatedToken) {
             this.validateRefreshFederatedToken();
         }
@@ -147,7 +153,7 @@ export class LoginConfig {
             throw new Error(`'refresh-federated-token' only supports the default 'audience' '${LoginConfig.DEFAULT_AUDIENCE}'.`);
         }
         if (this.enableAzPSSession) {
-            core.warning("'refresh-federated-token' only applies to Azure CLI. The Azure PowerShell session from 'enable-AzPSSession' still uses a single GitHub OIDC token, so Azure PowerShell cmdlets can fail with AADSTS700024 in long-running jobs.");
+            core.warning("'refresh-federated-token' only applies to Azure CLI. The Azure PowerShell session from 'enable-AzPSSession' still uses a single GitHub OIDC ID token, so Azure PowerShell cmdlets can fail with AADSTS700024 in long-running jobs.");
         }
     }
 

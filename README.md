@@ -34,6 +34,9 @@
     - [Enable/Disable the cleanup steps](#enabledisable-the-cleanup-steps)
   - [Troubleshooting](#troubleshooting)
     - [OIDC login fails with `AADSTS700213` / `AADSTS7002138` (no matching federated identity record)](#oidc-login-fails-with-aadsts700213--aadsts7002138-no-matching-federated-identity-record)
+    - [`AADSTS700024` in long-running jobs](#aadsts700024-in-long-running-jobs)
+    - [`AADSTS7000216` after enabling `refresh-federated-token`](#aadsts7000216-after-enabling-refresh-federated-token)
+    - [`--federated-credential-provider github` can't find `ACTIONS_ID_TOKEN_REQUEST_URL`](#--federated-credential-provider-github-cant-find-actions_id_token_request_url)
   - [Security hardening](#security-hardening)
     - [Don't share self-hosted runner hosts](#dont-share-self-hosted-runner-hosts)
     - [If you must share a host](#if-you-must-share-a-host)
@@ -162,7 +165,7 @@ uses: azure/login@<full-length-commit-sha> # v3.0.2
 |environment|false|string|azurecloud|the Azure Cloud environment. For cloud environments other than the public cloud, the `audience` will also need to be updated.|
 |allow-no-subscriptions|false|boolean|false|if login without subscription is allowed|
 |audience|false|string|api://AzureADTokenExchange|the audience to get the JWT ID token from GitHub OIDC provider|
-|refresh-federated-token|false|boolean|false|if Azure CLI requests a new GitHub OIDC token whenever it needs one, instead of reusing the token from login|
+|refresh-federated-token|false|boolean|false|if Azure CLI requests a new GitHub OIDC ID token whenever it needs one, instead of reusing the one from login|
 |auth-type|false|string|SERVICE_PRINCIPAL|the auth type|
 |max-context-population|false|integer||only used when `enable-AzPSSession` is `true`; overrides the Azure PowerShell `MaxContextPopulation`. Defaults to the Azure PowerShell default of 25 when unset.|
 |mask-client-id|false|boolean|true|if the `client-id` value is masked in workflow logs|
@@ -274,9 +277,11 @@ Azure Login Action gets the JWT ID token from GitHub OIDC provider when login wi
 
 ### `refresh-federated-token`
 
-By default, the action gets one GitHub OIDC token and logs in to Azure CLI with it. That token is valid for only a few minutes. In long-running jobs, a later Azure CLI command that needs a new access token can fail with `AADSTS700024: Client assertion is not within its valid time range`.
+Use this for jobs that run Azure CLI for longer than about an hour.
 
-Set `refresh-federated-token` to `true` to log in with `az login --federated-credential-provider github` instead. Azure CLI then requests a new GitHub OIDC token whenever it needs one, and the token isn't saved to disk. The action still logs the `Federated token details` at login, for troubleshooting.
+By default, the action logs in to Azure CLI with a single GitHub OIDC ID token, which expires after a few minutes. Azure CLI's Microsoft Entra access token lasts about an hour. After that, Azure CLI can't get a new one, and commands fail with `AADSTS700024: Client assertion is not within its valid time range`.
+
+With `refresh-federated-token: true`, the action runs `az login --federated-credential-provider github`. Azure CLI then requests a new GitHub OIDC ID token whenever it needs one, for the rest of the job. No GitHub OIDC ID token is saved to disk.
 
 ```yaml
 permissions:
@@ -293,16 +298,24 @@ steps:
       refresh-federated-token: true
 ```
 
-Requirements:
+**Requirements**
 
-- OIDC login with `client-id` and `tenant-id`. It isn't supported with `creds`, a client secret or a managed identity.
-- `environment` is `azurecloud`, and `audience` is the default `api://AzureADTokenExchange`.
-- Azure CLI 2.95.0 or later, both on the runner and in any later step that runs Azure CLI. If the runner's Azure CLI is older, the login fails rather than falling back to a token that would expire.
-- The job keeps the `id-token: write` permission, because Azure CLI requests tokens throughout the job.
+- OIDC login with `client-id` and `tenant-id`. Not `creds`, a client secret or a managed identity.
+- `environment: azurecloud` and the default `audience`.
+- The `id-token: write` permission.
+- Azure CLI 2.95.0 or later **in every step that uses Azure CLI**:
+  - If the runner's version is older, the login step fails.
+  - The action can't check later steps. An older version there fails with [`AADSTS7000216`](#aadsts7000216-after-enabling-refresh-federated-token).
 
-Later steps that run Azure CLI in a container, such as [Azure CLI Action](https://github.com/Azure/cli), use this login too. By default, that action runs the same Azure CLI version as the runner. If you set its `azcliversion` input, use 2.95.0 or later.
+**Containers.** [Azure CLI Action](https://github.com/Azure/cli) shares the login with its container automatically. If you set its `azcliversion`, use 2.95.0 or later. For your own containers, mount the Azure CLI config folder and pass two environment variables:
 
-This input only changes the Azure CLI login. The Azure PowerShell login (`enable-AzPSSession: true`) is unchanged.
+```bash
+docker run -v "$HOME/.azure:/root/.azure" -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN <image> az ...
+```
+
+**Azure PowerShell** isn't covered. With `enable-AzPSSession: true`, Azure PowerShell can still fail with `AADSTS700024` in long jobs.
+
+**Self-hosted runners that keep state between jobs.** The saved login doesn't expire. If you turn off the [cleanup step](#enabledisable-the-cleanup-steps) with `AZURE_LOGIN_POST_CLEANUP: false`, later jobs on the runner that have the `id-token: write` permission can keep using it, as long as the app's federated credential trusts them, for example later runs of the same workflow. Leave cleanup on.
 
 ### `auth-type`
 
@@ -892,6 +905,18 @@ This means Microsoft Entra ID could not find a federated identity credential who
   2. To keep GitHub's name-based format, edit the Azure federated identity credential's Subject to **remove** the owner/repository IDs so it matches the token exactly.
 
 In both cases, set the federated credential Subject to exactly match the `subject claim` shown in your run's `Federated token details`. See [Configure a federated identity credential](https://learn.microsoft.com/entra/workload-id/workload-identity-federation-create-trust?pivots=identity-wif-apps-methods-azp#github-actions) for details.
+
+### `AADSTS700024` in long-running jobs
+
+The error is `AADSTS700024: Client assertion is not within its valid time range`. An Azure CLI command ran after the Microsoft Entra access token from login expired, and the GitHub OIDC ID token from login had expired too. Set [`refresh-federated-token`](#refresh-federated-token) to `true`.
+
+### `AADSTS7000216` after enabling `refresh-federated-token`
+
+The error is `AADSTS7000216: 'client_assertion', 'client_secret' or 'request' is required for the 'client_credentials' grant type`. A later step runs Azure CLI older than 2.95.0, for example [Azure CLI Action](https://github.com/Azure/cli) with an older `azcliversion`, or a pinned container image. Older versions don't understand the saved provider login. Use Azure CLI 2.95.0 or later in every step, or remove `refresh-federated-token`. Ignore the error's suggestion to run `az login` interactively.
+
+### `--federated-credential-provider github` can't find `ACTIONS_ID_TOKEN_REQUEST_URL`
+
+The error starts with `'--federated-credential-provider github' requires environment variable(s): ACTIONS_ID_TOKEN_REQUEST_URL`. Azure CLI can't request a new GitHub OIDC ID token. Either the job doesn't have the `id-token: write` permission, or the step runs Azure CLI in a container that doesn't receive the variables. See **Containers** under [`refresh-federated-token`](#refresh-federated-token).
 
 ## Security hardening
 

@@ -461,6 +461,17 @@ describe("LoginConfig Test", () => {
         expect(loginConfig.refreshFederatedToken).toBeFalsy();
     });
 
+    test.each(['TRUE', ' true ', 'False'])('refresh-federated-token accepts %p, ignoring case and spaces', async (value) => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'refresh-federated-token': value });
+        loginConfig.validate();
+        expect(loginConfig.refreshFederatedToken).toBe(value.trim().toLowerCase() === 'true');
+    });
+
+    test.each(['ture', 'yes', '1'])('validate rejects refresh-federated-token=%p', async (value) => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'refresh-federated-token': value });
+        testValidateWithErrorMessage(loginConfig, `'refresh-federated-token' must be 'true' or 'false', not '${value}'.`);
+    });
+
     test.each(['', 'api://AzureADTokenExchange'])('validate accepts refresh-federated-token with OIDC in azurecloud and audience=%s', async (audience) => {
         const loginConfig = await initWithRefreshFederatedToken({ 'audience': audience });
         loginConfig.validate();

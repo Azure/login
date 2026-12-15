@@ -112,7 +112,7 @@ export class AzureCliLogin {
         await this.callCliLogin(args, 'OIDC');
     }
 
-    // Azure CLI requests a new GitHub OIDC token whenever it needs one, so long-running jobs don't hit AADSTS700024.
+    // Azure CLI requests a new GitHub OIDC ID token whenever it needs one, so long-running jobs don't hit AADSTS700024.
     async loginWithFederatedCredentialProvider(args: string[]) {
         if (!await this.isFederatedCredentialProviderSupported()) {
             throw new Error(`'refresh-federated-token' requires Azure CLI ${AzureCliLogin.MIN_AZ_VERSION_FOR_FEDERATED_CREDENTIAL_PROVIDER} or later, which supports '--federated-credential-provider'. The installed version is '${this.azVersion}'. Upgrade Azure CLI or remove 'refresh-federated-token'.`);
@@ -121,7 +121,7 @@ export class AzureCliLogin {
         // 'id-token: write' permission early. It isn't passed to Azure CLI.
         await this.loginConfig.getFederatedToken();
         args.push("--federated-credential-provider", "github");
-        await this.callCliLogin(args, 'OIDC with refreshed federated tokens');
+        await this.callCliLogin(args, 'OIDC with --federated-credential-provider github');
     }
 
     async isFederatedCredentialProviderSupported(): Promise<boolean> {
