@@ -35,6 +35,9 @@
   - [Troubleshooting](#troubleshooting)
     - [OIDC login fails with `AADSTS700213` / `AADSTS7002138` (no matching federated identity record)](#oidc-login-fails-with-aadsts700213--aadsts7002138-no-matching-federated-identity-record)
   - [Security hardening](#security-hardening)
+    - [Don't share self-hosted runner hosts](#dont-share-self-hosted-runner-hosts)
+    - [If you must share a host](#if-you-must-share-a-host)
+    - [Limit the impact of an exposed credential](#limit-the-impact-of-an-exposed-credential)
   - [Azure CLI dependency](#azure-cli-dependency)
   - [Reference](#reference)
     - [GitHub Action](#github-action)
@@ -60,7 +63,7 @@ Azure Login Action supports different ways of authentication with Azure.
 ** **
 
 > [!WARNING]
-> Avoid using managed identity login on self-hosted runners in public repositories. Managed identities enable secure authentication with Azure resources and obtain Microsoft Entra ID tokens without the need for explicit credential management. Any user can open pull requests against your repository and access your self-hosted runners without credentials. See more details in [self-hosted runner security](https://docs.github.com/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#self-hosted-runner-security).
+> Avoid using managed identity login on self-hosted runners in public repositories. Managed identities enable secure authentication with Azure resources and obtain Microsoft Entra ID tokens without the need for explicit credential management. Any user can open pull requests against your repository and access your self-hosted runners without credentials. See more details in [self-hosted runner security](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
 
 ** **
 
@@ -439,6 +442,9 @@ Both sides must use the same subject format:
 Run the workflow to verify login succeeds, then remove the old name-based credential. No additional Azure Login Action input is required. See [GitHub's immutable subject claims reference](https://docs.github.com/actions/reference/security/oidc#immutable-subject-claims) and [Microsoft Entra's migration guide](https://learn.microsoft.com/entra/workload-id/workload-identities-github-immutable-subjects) for detailed setup and migration steps.
 
 ### Login With a Service Principal Secret
+
+> [!WARNING]
+> We recommend [OIDC](#login-with-openid-connect-oidc-recommended) instead of a client secret. If you use a client secret on a self-hosted Linux runner shared with other users or runners, read [Security hardening](#security-hardening) first.
 
 Before you login a service principal secret, you need to prepare a service principal with a secret.
 
@@ -889,8 +895,42 @@ In both cases, set the federated credential Subject to exactly match the `subjec
 
 ## Security hardening
 
-> [!WARNING]
-> When using self hosted runners it is possible to have multiple runners on a single VM. Currently if your runners share a single user on the VM each runner will share the same credentials. That means in detail that each runner is able to change the permissions of another run. As a workaround we propose to use one single VM user per runner. If you start the runner as a service, do not forget to add the [optional user argument](https://docs.github.com/actions/hosting-your-own-runners/managing-self-hosted-runners/configuring-the-self-hosted-runner-application-as-a-service#installing-the-service)
+### Don't share self-hosted runner hosts
+
+We recommend running jobs that use this action on hosts that aren't shared with untrusted users or other runners, such as GitHub-hosted runners, a dedicated VM, or [ephemeral runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) that each run on a fresh, isolated VM. An ephemeral runner on its own isn't enough: a single-job runner can still share a host with other runners, and GitHub notes that re-using hardware for ephemeral runners can expose information from the environment. On a shared host, other users can get access to your Azure identity whichever login method you use:
+
+- **Client secret or OIDC:** this action passes the credential to `az login` as a command-line argument. By default, Linux lets any local user read another process's command line through `/proc/<pid>/cmdline`. A client secret read this way can be used to sign in as your service principal until it's rotated. OIDC tokens are short-lived, which limits the risk.
+- **Managed identity:** any user or process on the VM can request a token for the VM's managed identity. See [managed identity security boundary](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-use-vm-token).
+
+GitHub-hosted runners run each job on a fresh VM, so they aren't affected.
+
+### If you must share a host
+
+At a minimum, do the following (step 2 is for Linux runners only):
+
+1. **Run each runner as its own OS user.** Runners that share a user share the same Azure CLI login, and can read or change each other's credentials. If you start the runner as a service, use the [optional user argument](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/configure-the-application#installing-the-service).
+2. **On Linux, mount `/proc` with `hidepid=2`** so users can't see other users' processes. This step applies only to Linux runners; `/proc` and `hidepid` don't exist on Windows or macOS. To check the current setting, run `findmnt -no OPTIONS /proc`. If the output has no `hidepid` option, or shows `hidepid=0` or `hidepid=off`, the host is exposed.
+
+   ```bash
+   # Apply now (lost on reboot)
+   sudo mount -o remount,hidepid=2 /proc
+   ```
+
+   To keep the setting after a reboot, add this line to `/etc/fstab`. If there's already a `proc` line, add `hidepid=2` to its options instead. On systemd-based systems, run `sudo systemctl daemon-reload` after editing `/etc/fstab`.
+
+   ```text
+   proc /proc proc defaults,hidepid=2 0 0
+   ```
+
+   Some system services need to see other users' processes and can stop working with `hidepid=2`. Use the `gid=` mount option to give a trusted group full visibility, and test the change before rolling it out. See the [`proc(5)` man page](https://man7.org/linux/man-pages/man5/proc.5.html).
+
+### Limit the impact of an exposed credential
+
+These apply to every runner, shared or not:
+
+- **Prefer [OIDC](#login-with-openid-connect-oidc-recommended) over client secrets.**
+- **Grant only the access the identity needs.** Limit the service principal's roles and scopes to what the workflow uses.
+- **Rotate client secrets regularly.** If you think a secret was exposed, rotate it straight away and review the service principal's sign-in logs.
 
 ## Azure CLI dependency
 
