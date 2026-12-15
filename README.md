@@ -298,7 +298,7 @@ steps:
       refresh-federated-token: true
 ```
 
-**Requirements**
+Requirements:
 
 - OIDC login with `client-id` and `tenant-id`. Not `creds`, a client secret or a managed identity.
 - `environment: azurecloud` and the default `audience`.
