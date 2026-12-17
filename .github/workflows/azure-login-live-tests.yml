@@ -674,6 +674,60 @@ jobs:
           script: |
             core.setFailed('Last action should fail but not. Please check it.')
 
+    # refresh-federated-token is only supported for OIDC in public Azure with the default audience.
+    # These fail when the inputs are checked, before Azure CLI runs.
+    - name: Login with a client secret and refresh-federated-token
+      id: login_16
+      continue-on-error: true
+      uses: ./
+      with:
+        creds: '{"clientId":"${{ secrets.OIDC_SP2_CLIENT_ID }}","clientSecret":"${{ secrets.SP2_CLIENT_SECRET }}","tenantId":"${{ secrets.OIDC_SP2_TENANT_ID }}"}'
+        allow-no-subscriptions: true
+        refresh-federated-token: true
+
+    - name: Check Last step failed
+      if: steps.login_16.outcome == 'success'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+          script: |
+            core.setFailed('Last action should fail but not. Please check it.')
+
+    - name: Login by OIDC with refresh-federated-token, environment not azurecloud
+      id: login_17
+      continue-on-error: true
+      uses: ./
+      with:
+        client-id: ${{ secrets.OIDC_SP2_CLIENT_ID }}
+        tenant-id: ${{ secrets.OIDC_SP2_TENANT_ID }}
+        allow-no-subscriptions: true
+        environment: azureusgovernment
+        refresh-federated-token: true
+
+    - name: Check Last step failed
+      if: steps.login_17.outcome == 'success'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+          script: |
+            core.setFailed('Last action should fail but not. Please check it.')
+
+    - name: Login by OIDC with refresh-federated-token, custom audience
+      id: login_18
+      continue-on-error: true
+      uses: ./
+      with:
+        client-id: ${{ secrets.OIDC_SP2_CLIENT_ID }}
+        tenant-id: ${{ secrets.OIDC_SP2_TENANT_ID }}
+        allow-no-subscriptions: true
+        audience: api://custom-audience
+        refresh-federated-token: true
+
+    - name: Check Last step failed
+      if: steps.login_18.outcome == 'success'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+          script: |
+            core.setFailed('Last action should fail but not. Please check it.')
+
   # ---------------------------------------------------------------- teardown
   # Always delete the resource group created in setup, even if gate jobs failed,
   # so nothing is left running (cost) between the infrequent runs. Runs

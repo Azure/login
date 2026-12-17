@@ -436,4 +436,90 @@ describe("LoginConfig Test", () => {
         expect(loginConfig.maxContextPopulation).toBe('');
     });
 
+    async function initWithRefreshFederatedToken(overrides: { [name: string]: string } = {}) {
+        const inputs: { [name: string]: string } = {
+            'environment': 'azurecloud',
+            'enable-AzPSSession': 'false',
+            'allow-no-subscriptions': 'true',
+            'auth-type': 'SERVICE_PRINCIPAL',
+            'tenant-id': 'tenant-id',
+            'client-id': 'client-id',
+            'refresh-federated-token': 'true',
+            ...overrides
+        };
+        for (const name in inputs) {
+            setEnv(name, inputs[name]);
+        }
+        const loginConfig = new LoginConfig();
+        await loginConfig.initialize();
+        return loginConfig;
+    }
+
+    test('refresh-federated-token is off by default', async () => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'refresh-federated-token': '' });
+        loginConfig.validate();
+        expect(loginConfig.refreshFederatedToken).toBeFalsy();
+    });
+
+    test.each(['TRUE', ' true ', 'False'])('refresh-federated-token accepts %p, ignoring case and spaces', async (value) => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'refresh-federated-token': value });
+        loginConfig.validate();
+        expect(loginConfig.refreshFederatedToken).toBe(value.trim().toLowerCase() === 'true');
+    });
+
+    test.each(['ture', 'yes', '1'])('validate rejects refresh-federated-token=%p', async (value) => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'refresh-federated-token': value });
+        testValidateWithErrorMessage(loginConfig, `'refresh-federated-token' must be 'true' or 'false', not '${value}'.`);
+    });
+
+    test.each(['', 'api://AzureADTokenExchange'])('validate accepts refresh-federated-token with OIDC in azurecloud and audience=%s', async (audience) => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'audience': audience });
+        loginConfig.validate();
+        expect(loginConfig.refreshFederatedToken).toBeTruthy();
+    });
+
+    test.each(['azureusgovernment', 'azurechinacloud', 'azurestack'])('validate rejects refresh-federated-token with environment=%s', async (environment) => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'environment': environment });
+        testValidateWithErrorMessage(loginConfig, `'refresh-federated-token' is only supported when 'environment' is 'azurecloud', not '${environment}'.`);
+    });
+
+    test('validate rejects refresh-federated-token with a custom audience', async () => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'audience': 'api://custom-audience' });
+        testValidateWithErrorMessage(loginConfig, "'refresh-federated-token' only supports the default 'audience' 'api://AzureADTokenExchange'.");
+    });
+
+    test('validate rejects refresh-federated-token with a client secret', async () => {
+        const loginConfig = await initWithRefreshFederatedToken({
+            'tenant-id': '',
+            'client-id': '',
+            'creds': JSON.stringify({ clientId: 'client-id', clientSecret: 'client-secret', tenantId: 'tenant-id' })
+        });
+        testValidateWithErrorMessage(loginConfig, "'refresh-federated-token' is only supported for OIDC login");
+    });
+
+    test('validate rejects refresh-federated-token with managed identity', async () => {
+        const loginConfig = await initWithRefreshFederatedToken({ 'auth-type': 'IDENTITY', 'client-id': '' });
+        testValidateWithErrorMessage(loginConfig, "'refresh-federated-token' is only supported for OIDC login");
+    });
+
+    test('validate warns that refresh-federated-token does not apply to Azure PowerShell', async () => {
+        const warning = jest.spyOn(core, 'warning').mockImplementation(() => {});
+        const loginConfig = await initWithRefreshFederatedToken({ 'enable-AzPSSession': 'true' });
+        loginConfig.validate();
+        expect(warning).toHaveBeenCalledTimes(1);
+        expect(warning.mock.calls[0][0]).toContain("'refresh-federated-token' only applies to Azure CLI.");
+        warning.mockRestore();
+    });
+
+    test.each([
+        { 'enable-AzPSSession': 'false' },
+        { 'enable-AzPSSession': 'true', 'refresh-federated-token': 'false' },
+    ])('validate does not warn about Azure PowerShell for %p', async (overrides) => {
+        const warning = jest.spyOn(core, 'warning').mockImplementation(() => {});
+        const loginConfig = await initWithRefreshFederatedToken(overrides);
+        loginConfig.validate();
+        expect(warning).not.toHaveBeenCalled();
+        warning.mockRestore();
+    });
+
 });
