@@ -39,8 +39,7 @@ export class AzureCliLogin {
         }
         await this.registerAzurestackEnvIfNecessary();
 
-        await this.executeAzCliCommand(["cloud", "set", "-n", this.loginConfig.environment], false);
-        core.info(`Done setting cloud: "${this.loginConfig.environment}"`);
+        await this.setCloud();
 
         if (this.loginConfig.authType === LoginConfig.AUTH_TYPE_SERVICE_PRINCIPAL) {
             let args = ["--service-principal",
@@ -63,6 +62,25 @@ export class AzureCliLogin {
                 await this.loginWithSystemAssignedIdentity(args);
             }
         }
+    }
+
+    // For service principal login, the cloud name is passed through stdin the same way the
+    // credential is, so a runner whose 'az' does not forward stdin fails here with a clear error
+    // instead of an authentication error at login. Managed identity login does not use stdin.
+    async setCloud() {
+        if (this.loginConfig.authType !== LoginConfig.AUTH_TYPE_SERVICE_PRINCIPAL) {
+            await this.executeAzCliCommand(["cloud", "set", "-n", this.loginConfig.environment], false);
+            core.info(`Done setting cloud: "${this.loginConfig.environment}"`);
+            return;
+        }
+        try {
+            await this.executeAzCliCommand(["cloud", "set", "--name=@-"], false,
+                { input: Buffer.from(this.loginConfig.environment) });
+        }
+        catch (error) {
+            throw new Error(`Failed to set cloud "${this.loginConfig.environment}". This action passes values to Azure CLI through standard input. If 'az' on this runner is a wrapper script (for example, one that runs Azure CLI in a Docker container), make sure it forwards standard input to Azure CLI. Error: ${error}`);
+        }
+        core.info(`Done setting cloud: "${this.loginConfig.environment}"`);
     }
 
     async registerAzurestackEnvIfNecessary() {
@@ -103,14 +121,14 @@ export class AzureCliLogin {
 
     async loginWithSecret(args: string[]) {
         core.info("Note: Azure/login action also supports OIDC login mechanism. Refer https://github.com/azure/login#configure-a-service-principal-with-a-federated-credential-to-use-oidc-based-authentication for more details.")
-        args.push(`--password=${this.loginConfig.servicePrincipalSecret}`);
-        await this.callCliLogin(args, 'service principal with secret');
+        await this.callCliLogin(args, 'service principal with secret',
+            { flag: "--password", value: this.loginConfig.servicePrincipalSecret });
     }
 
     async loginWithOIDC(args: string[]) {
         await this.loginConfig.getFederatedToken();
-        args.push("--federated-token", this.loginConfig.federatedToken);
-        await this.callCliLogin(args, 'OIDC');
+        await this.callCliLogin(args, 'OIDC',
+            { flag: "--federated-token", value: this.loginConfig.federatedToken });
     }
 
     async loginWithUserAssignedIdentity(args: string[]) {
@@ -135,13 +153,21 @@ export class AzureCliLogin {
         await this.callCliLogin(args, 'system-assigned managed identity');
     }
 
-    async callCliLogin(args: string[], methodName: string) {
+    // A credential is passed as "<flag>=@-" and written to the login command's stdin, so it never
+    // appears in the process arguments. The placeholder and the input are always set together:
+    // "@-" without input would leave Azure CLI waiting on stdin.
+    async callCliLogin(args: string[], methodName: string, stdinCredential?: { flag: string; value: string }) {
         core.info(`Attempting Azure CLI login by using ${methodName}...`);
         args.unshift("login");
+        const loginOptions: ExecOptions = { ...this.loginOptions };
+        if (stdinCredential) {
+            args.push(`${stdinCredential.flag}=@-`);
+            loginOptions.input = Buffer.from(stdinCredential.value ?? "");
+        }
         if (this.loginConfig.allowNoSubscriptionsLogin) {
             args.push("--allow-no-subscriptions");
         }
-        await this.executeAzCliCommand(args, true, this.loginOptions);
+        await this.executeAzCliCommand(args, true, loginOptions);
         if (this.loginConfig.subscriptionId) {
             await this.setSubscription();
         }

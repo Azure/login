@@ -865,7 +865,7 @@ In both cases, set the federated credential Subject to exactly match the `subjec
 
 We recommend running jobs that use this action on hosts that aren't shared with untrusted users or other runners, such as GitHub-hosted runners, a dedicated VM, or [ephemeral runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) that each run on a fresh, isolated VM. An ephemeral runner on its own isn't enough: a single-job runner can still share a host with other runners, and GitHub notes that re-using hardware for ephemeral runners can expose information from the environment. On a shared host, other users can get access to your Azure identity whichever login method you use:
 
-- **Client secret or OIDC:** this action passes the credential to `az login` as a command-line argument. By default, Linux lets any local user read another process's command line through `/proc/<pid>/cmdline`. A client secret read this way can be used to sign in as your service principal until it's rotated. OIDC tokens are short-lived, which limits the risk.
+- **Client secret or OIDC:** older releases of this action passed the credential to `az login` as a command-line argument. By default, Linux lets any local user read another process's command line through `/proc/<pid>/cmdline`, so other users on the host could read it. Current releases pass the credential through standard input instead, so upgrade to the latest release. A client secret is still readable by processes running as the same OS user, or by root, and can be used to sign in as your service principal until it's rotated. OIDC tokens are short-lived, which limits the risk.
 - **Managed identity:** any user or process on the VM can request a token for the VM's managed identity. See [managed identity security boundary](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-use-vm-token).
 
 GitHub-hosted runners run each job on a fresh VM, so they aren't affected.
@@ -875,7 +875,7 @@ GitHub-hosted runners run each job on a fresh VM, so they aren't affected.
 At a minimum, do the following (step 2 is for Linux runners only):
 
 1. **Run each runner as its own OS user.** Runners that share a user share the same Azure CLI login, and can read or change each other's credentials. If you start the runner as a service, use the [optional user argument](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/configure-the-application#installing-the-service).
-2. **On Linux, mount `/proc` with `hidepid=2`** so users can't see other users' processes. This step applies only to Linux runners; `/proc` and `hidepid` don't exist on Windows or macOS. To check the current setting, run `findmnt -no OPTIONS /proc`. If the output has no `hidepid` option, or shows `hidepid=0` or `hidepid=off`, the host is exposed.
+2. **On Linux, mount `/proc` with `hidepid=2`** so users can't see other users' processes or their command-line arguments. This protects credentials passed as arguments by older releases of this action and by other tools in your workflow. This step applies only to Linux runners; `/proc` and `hidepid` don't exist on Windows or macOS. To check the current setting, run `findmnt -no OPTIONS /proc`. If the output has no `hidepid` option, or shows `hidepid=0` or `hidepid=off`, other users on the host can read process command lines.
 
    ```bash
    # Apply now (lost on reboot)
