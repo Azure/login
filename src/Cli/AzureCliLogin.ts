@@ -5,6 +5,8 @@ import * as core from '@actions/core';
 import * as io from '@actions/io';
 
 export class AzureCliLogin {
+    static readonly NO_STDIN_VALUE_ERROR = "Please specify both username and password in non-interactive mode";
+
     loginConfig: LoginConfig;
     azPath: string;
     loginOptions: ExecOptions;
@@ -39,7 +41,8 @@ export class AzureCliLogin {
         }
         await this.registerAzurestackEnvIfNecessary();
 
-        await this.setCloud();
+        await this.executeAzCliCommand(["cloud", "set", "-n", this.loginConfig.environment], false);
+        core.info(`Done setting cloud: "${this.loginConfig.environment}"`);
 
         if (this.loginConfig.authType === LoginConfig.AUTH_TYPE_SERVICE_PRINCIPAL) {
             let args = ["--service-principal",
@@ -62,25 +65,6 @@ export class AzureCliLogin {
                 await this.loginWithSystemAssignedIdentity(args);
             }
         }
-    }
-
-    // For service principal login, the cloud name is passed through stdin the same way the
-    // credential is, so a runner whose 'az' does not forward stdin fails here with a clear error
-    // instead of an authentication error at login. Managed identity login does not use stdin.
-    async setCloud() {
-        if (this.loginConfig.authType !== LoginConfig.AUTH_TYPE_SERVICE_PRINCIPAL) {
-            await this.executeAzCliCommand(["cloud", "set", "-n", this.loginConfig.environment], false);
-            core.info(`Done setting cloud: "${this.loginConfig.environment}"`);
-            return;
-        }
-        try {
-            await this.executeAzCliCommand(["cloud", "set", "--name=@-"], false,
-                { input: Buffer.from(this.loginConfig.environment) });
-        }
-        catch (error) {
-            throw new Error(`Failed to set cloud "${this.loginConfig.environment}". This action passes values to Azure CLI through standard input. If 'az' on this runner is a wrapper script (for example, one that runs Azure CLI in a Docker container), make sure it forwards standard input to Azure CLI. Error: ${error}`);
-        }
-        core.info(`Done setting cloud: "${this.loginConfig.environment}"`);
     }
 
     async registerAzurestackEnvIfNecessary() {
@@ -159,7 +143,17 @@ export class AzureCliLogin {
     async callCliLogin(args: string[], methodName: string, stdinCredential?: { flag: string; value: string }) {
         core.info(`Attempting Azure CLI login by using ${methodName}...`);
         args.unshift("login");
-        const loginOptions: ExecOptions = { ...this.loginOptions };
+        let stderr = "";
+        const loginOptions: ExecOptions = {
+            ...this.loginOptions,
+            listeners: {
+                ...this.loginOptions.listeners,
+                stderr: (data: Buffer) => {
+                    stderr += data.toString();
+                    this.loginOptions.listeners?.stderr?.(data);
+                }
+            }
+        };
         if (stdinCredential) {
             args.push(`${stdinCredential.flag}=@-`);
             loginOptions.input = Buffer.from(stdinCredential.value ?? "");
@@ -167,7 +161,16 @@ export class AzureCliLogin {
         if (this.loginConfig.allowNoSubscriptionsLogin) {
             args.push("--allow-no-subscriptions");
         }
-        await this.executeAzCliCommand(args, true, loginOptions);
+        try {
+            await this.executeAzCliCommand(args, true, loginOptions);
+        }
+        catch (error) {
+            // Azure CLI reports this when it receives an empty value, which here means stdin didn't reach it.
+            if (stdinCredential && stderr.includes(AzureCliLogin.NO_STDIN_VALUE_ERROR)) {
+                throw new Error("Azure CLI did not receive the login value. This action passes it to Azure CLI through standard input. If 'az' on this runner is a wrapper script (for example, one that runs Azure CLI in a Docker container), make sure it forwards standard input to Azure CLI.");
+            }
+            throw error;
+        }
         if (this.loginConfig.subscriptionId) {
             await this.setSubscription();
         }
