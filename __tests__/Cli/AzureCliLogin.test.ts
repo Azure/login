@@ -8,7 +8,7 @@ jest.mock('@actions/exec', () => ({ exec: jest.fn() }));
 jest.mock('@actions/io', () => ({ which: jest.fn() }));
 
 const SECRET = 'test-client-secret~value.with_special-chars';
-const FEDERATED_TOKEN = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJl';
+const FEDERATED_TOKEN = 'test-federated-token-value';
 
 type ExecCall = { args: string[]; options: any };
 let calls: ExecCall[];
