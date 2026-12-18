@@ -20,8 +20,10 @@
     - [`allow-no-subscriptions`](#allow-no-subscriptions)
     - [`audience`](#audience)
     - [`auth-type`](#auth-type)
+    - [`max-context-population`](#max-context-population)
   - [Workflow Examples](#workflow-examples)
     - [Login With OpenID Connect (OIDC) \[Recommended\]](#login-with-openid-connect-oidc-recommended)
+      - [Immutable subject claims](#immutable-subject-claims)
     - [Login With a Service Principal Secret](#login-with-a-service-principal-secret)
     - [Login With System-assigned Managed Identity](#login-with-system-assigned-managed-identity)
     - [Login With User-assigned Managed Identity](#login-with-user-assigned-managed-identity)
@@ -32,6 +34,9 @@
   - [Troubleshooting](#troubleshooting)
     - [OIDC login fails with `AADSTS700213` / `AADSTS7002138` (no matching federated identity record)](#oidc-login-fails-with-aadsts700213--aadsts7002138-no-matching-federated-identity-record)
   - [Security hardening](#security-hardening)
+    - [Don't share self-hosted runner hosts](#dont-share-self-hosted-runner-hosts)
+    - [If you must share a host](#if-you-must-share-a-host)
+    - [Limit the impact of an exposed credential](#limit-the-impact-of-an-exposed-credential)
   - [Azure CLI dependency](#azure-cli-dependency)
   - [Reference](#reference)
     - [GitHub Action](#github-action)
@@ -57,7 +62,7 @@ Azure Login Action supports different ways of authentication with Azure.
 ** **
 
 > [!WARNING]
-> Avoid using managed identity login on self-hosted runners in public repositories. Managed identities enable secure authentication with Azure resources and obtain Microsoft Entra ID tokens without the need for explicit credential management. Any user can open pull requests against your repository and access your self-hosted runners without credentials. See more details in [self-hosted runner security](https://docs.github.com/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#self-hosted-runner-security).
+> Avoid using managed identity login on self-hosted runners in public repositories. Managed identities enable secure authentication with Azure resources and obtain Microsoft Entra ID tokens without the need for explicit credential management. Any user can open pull requests against your repository and access your self-hosted runners without credentials. See more details in [self-hosted runner security](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
 
 ** **
 
@@ -157,6 +162,7 @@ uses: azure/login@<full-length-commit-sha> # v3.0.2
 |allow-no-subscriptions|false|boolean|false|if login without subscription is allowed|
 |audience|false|string|api://AzureADTokenExchange|the audience to get the JWT ID token from GitHub OIDC provider|
 |auth-type|false|string|SERVICE_PRINCIPAL|the auth type|
+|max-context-population|false|integer||only used when `enable-AzPSSession` is `true`; overrides the Azure PowerShell `MaxContextPopulation`. Defaults to the Azure PowerShell default of 25 when unset.|
 |mask-client-id|false|boolean|true|if the `client-id` value is masked in workflow logs|
 
 ### `client-id`
@@ -173,6 +179,8 @@ Refer to [Login With OpenID Connect (OIDC)](#login-with-openid-connect-oidc-reco
 > By default the action registers the `client-id` value as a secret (via `core.setSecret`) so it is masked in workflow logs. Some enterprises treat the client ID as sensitive, and masking also prevents it from being printed accidentally, which matters in public repositories. `tenant-id` and `subscription-id` are not masked. Set [`mask-client-id`](#mask-client-id) to `false` to opt out of the masking.
 
 ### `mask-client-id`
+
+_Available in `azure/login@v3`._
 
 The input parameter `mask-client-id` controls whether the login client id is registered as a secret and masked in the workflow logs. It defaults to `true`.
 
@@ -267,6 +275,28 @@ Azure Login Action gets the JWT ID token from GitHub OIDC provider when login wi
 The input parameter `auth-type` specifies the type of authentication. The default value is `SERVICE_PRINCIPAL`. Users can specify it as `IDENTITY` for login with Managed Identity.
 
 Refer to [Login With System-assigned Managed Identity](#login-with-system-assigned-managed-identity) and [Login With User-assigned Managed Identity](#login-with-user-assigned-managed-identity) for its usage.
+
+### `max-context-population`
+
+_Available in `azure/login@v3`._
+
+The input parameter `max-context-population` is only used when [`enable-AzPSSession`](#enable-azpssession) is `true`. It overrides the Azure PowerShell `MaxContextPopulation` value that `Connect-AzAccount` uses, which controls how many subscription contexts are loaded into the session.
+
+Azure PowerShell loads a maximum of 25 subscription contexts by default. When the identity has access to more than 25 subscriptions, only a subset is loaded, so commands that enumerate or target subscriptions outside that subset may behave inconsistently. Set `max-context-population` to `-1` to load all subscriptions, or to a positive integer (1 to 2147483647) to load a specific number. When it is unset, the Azure PowerShell default of 25 applies and behavior is unchanged.
+
+```yaml
+  - name: Azure login
+    uses: azure/login@v3
+    with:
+      client-id: ${{ vars.AZURE_CLIENT_ID }}
+      tenant-id: ${{ vars.AZURE_TENANT_ID }}
+      subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      enable-AzPSSession: true
+      max-context-population: -1
+```
+
+> [!NOTE]
+> Loading all subscription contexts with `-1` makes `Connect-AzAccount` slower when the identity can access a large number of subscriptions, because every subscription is enumerated during login. Set it only when your workflow needs contexts beyond the default 25.
 
 ## Workflow Examples
 
@@ -366,7 +396,21 @@ jobs:
             Get-AzContext
 ```
 
+#### Immutable subject claims
+
+GitHub's [immutable OIDC subject claims](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/) append the numeric owner and repository IDs to their names in the subject (`sub`), helping prevent another repository from gaining access if those names are reused. For example, `repo:octo-org/octo-repo:ref:refs/heads/main` becomes `repo:octo-org@123456/octo-repo@456789:ref:refs/heads/main`.
+
+Both sides must use the same subject format:
+
+1. **Azure:** Create a federated identity credential on your app registration or user-assigned managed identity with the immutable subject, including the correct owner/repository IDs and branch, tag, or environment. Keep the existing credential during migration.
+2. **GitHub:** Enable immutable subject claims in the repository or organization OIDC settings (UI or REST API). Repositories created, renamed, or transferred after July 15, 2026 use this format automatically; other existing repositories must opt in. This feature is not available on GitHub Enterprise Server.
+
+Run the workflow to verify login succeeds, then remove the old name-based credential. No additional Azure Login Action input is required. See [GitHub's immutable subject claims reference](https://docs.github.com/actions/reference/security/oidc#immutable-subject-claims) and [Microsoft Entra's migration guide](https://learn.microsoft.com/entra/workload-id/workload-identities-github-immutable-subjects) for detailed setup and migration steps.
+
 ### Login With a Service Principal Secret
+
+> [!WARNING]
+> We recommend [OIDC](#login-with-openid-connect-oidc-recommended) instead of a client secret. If you use a client secret on a self-hosted Linux runner shared with other users or runners, read [Security hardening](#security-hardening) first.
 
 Before you login a service principal secret, you need to prepare a service principal with a secret.
 
@@ -809,14 +853,50 @@ Error: AADSTS7002138: No matching federated identity record found for presented 
 This means Microsoft Entra ID could not find a federated identity credential whose **Subject** exactly matches the subject in the OIDC token that GitHub presented. The token's subject is shown in the run log under `Federated token details` as `subject claim`. Two common causes:
 
 - **Case mismatch.** Federated credential subjects are matched **case-sensitively**. If your organization, repository, branch, or environment name uses uppercase characters (for example `repo:My-Org/My-Repo`), the federated credential Subject must use the exact same casing as the `subject claim` in the run log.
-- **Subject includes GitHub numeric IDs.** When you create the federated credential in the Azure portal and fill in the optional GitHub owner/repository ID fields, the portal generates a Subject of the form `repo:<org>@<org-id>/<repo>@<repo-id>:<entity>:<value>`. The OIDC token GitHub sends does **not** include those numeric IDs (its subject is `repo:<org>/<repo>:<entity>:<value>`), so it will never match. Create or edit the federated credential **without** the owner/repository IDs so the Subject matches the token exactly.
+- **Immutable subject claims enabled on Azure but not GitHub.** An Azure federated identity credential whose Subject includes GitHub owner/repository IDs uses the form `repo:<org>@<org-id>/<repo>@<repo-id>:<entity>:<value>`. If GitHub still uses the name-based subject `repo:<org>/<repo>:<entity>:<value>`, the subjects will not match. Choose one of these solutions:
+  1. **Recommended:** Enable immutable subject claims on GitHub and configure the matching Azure credential as described in [Immutable subject claims](#immutable-subject-claims).
+  2. To keep GitHub's name-based format, edit the Azure federated identity credential's Subject to **remove** the owner/repository IDs so it matches the token exactly.
 
 In both cases, set the federated credential Subject to exactly match the `subject claim` shown in your run's `Federated token details`. See [Configure a federated identity credential](https://learn.microsoft.com/entra/workload-id/workload-identity-federation-create-trust?pivots=identity-wif-apps-methods-azp#github-actions) for details.
 
 ## Security hardening
 
-> [!WARNING]
-> When using self hosted runners it is possible to have multiple runners on a single VM. Currently if your runners share a single user on the VM each runner will share the same credentials. That means in detail that each runner is able to change the permissions of another run. As a workaround we propose to use one single VM user per runner. If you start the runner as a service, do not forget to add the [optional user argument](https://docs.github.com/actions/hosting-your-own-runners/managing-self-hosted-runners/configuring-the-self-hosted-runner-application-as-a-service#installing-the-service)
+### Don't share self-hosted runner hosts
+
+We recommend running jobs that use this action on hosts that aren't shared with untrusted users or other runners, such as GitHub-hosted runners, a dedicated VM, or [ephemeral runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) that each run on a fresh, isolated VM. An ephemeral runner on its own isn't enough: a single-job runner can still share a host with other runners, and GitHub notes that re-using hardware for ephemeral runners can expose information from the environment. On a shared host, other users can get access to your Azure identity whichever login method you use:
+
+- **Client secret or OIDC:** this action passes the credential to `az login` as a command-line argument. By default, Linux lets any local user read another process's command line through `/proc/<pid>/cmdline`. A client secret read this way can be used to sign in as your service principal until it's rotated. OIDC tokens are short-lived, which limits the risk.
+- **Managed identity:** any user or process on the VM can request a token for the VM's managed identity. See [managed identity security boundary](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-use-vm-token).
+
+GitHub-hosted runners run each job on a fresh VM, so they aren't affected.
+
+### If you must share a host
+
+At a minimum, do the following (step 2 is for Linux runners only):
+
+1. **Run each runner as its own OS user.** Runners that share a user share the same Azure CLI login, and can read or change each other's credentials. If you start the runner as a service, use the [optional user argument](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/configure-the-application#installing-the-service).
+2. **On Linux, mount `/proc` with `hidepid=2`** so users can't see other users' processes. This step applies only to Linux runners; `/proc` and `hidepid` don't exist on Windows or macOS. To check the current setting, run `findmnt -no OPTIONS /proc`. If the output has no `hidepid` option, or shows `hidepid=0` or `hidepid=off`, the host is exposed.
+
+   ```bash
+   # Apply now (lost on reboot)
+   sudo mount -o remount,hidepid=2 /proc
+   ```
+
+   To keep the setting after a reboot, add this line to `/etc/fstab`. If there's already a `proc` line, add `hidepid=2` to its options instead. On systemd-based systems, run `sudo systemctl daemon-reload` after editing `/etc/fstab`.
+
+   ```text
+   proc /proc proc defaults,hidepid=2 0 0
+   ```
+
+   Some system services need to see other users' processes and can stop working with `hidepid=2`. Use the `gid=` mount option to give a trusted group full visibility, and test the change before rolling it out. See the [`proc(5)` man page](https://man7.org/linux/man-pages/man5/proc.5.html).
+
+### Limit the impact of an exposed credential
+
+These apply to every runner, shared or not:
+
+- **Prefer [OIDC](#login-with-openid-connect-oidc-recommended) over client secrets.**
+- **Grant only the access the identity needs.** Limit the service principal's roles and scopes to what the workflow uses.
+- **Rotate client secrets regularly.** If you think a secret was exposed, rotate it straight away and review the service principal's sign-in logs.
 
 ## Azure CLI dependency
 
