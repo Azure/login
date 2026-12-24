@@ -5,6 +5,8 @@ import * as core from '@actions/core';
 import * as io from '@actions/io';
 
 export class AzureCliLogin {
+    static readonly NO_STDIN_VALUE_ERROR = "Please specify both username and password in non-interactive mode";
+
     loginConfig: LoginConfig;
     azPath: string;
     loginOptions: ExecOptions;
@@ -104,14 +106,14 @@ export class AzureCliLogin {
 
     async loginWithSecret(args: string[]) {
         core.info("Note: Azure/login action also supports OIDC login mechanism. Refer https://github.com/azure/login#configure-a-service-principal-with-a-federated-credential-to-use-oidc-based-authentication for more details.")
-        args.push(`--password=${this.loginConfig.servicePrincipalSecret}`);
-        await this.callCliLogin(args, 'service principal with secret');
+        await this.callCliLogin(args, 'service principal with secret',
+            { flag: "--password", value: this.loginConfig.servicePrincipalSecret });
     }
 
     async loginWithOIDC(args: string[]) {
         await this.loginConfig.getFederatedToken();
-        args.push("--federated-token", this.loginConfig.federatedToken);
-        await this.callCliLogin(args, 'OIDC');
+        await this.callCliLogin(args, 'OIDC',
+            { flag: "--federated-token", value: this.loginConfig.federatedToken });
     }
 
     async loginWithUserAssignedIdentity(args: string[]) {
@@ -136,13 +138,40 @@ export class AzureCliLogin {
         await this.callCliLogin(args, 'system-assigned managed identity');
     }
 
-    async callCliLogin(args: string[], methodName: string) {
+    // A credential is passed as "<flag>=@-" and written to the login command's stdin, so it never
+    // appears in the process arguments. The placeholder and the input are always set together:
+    // "@-" without input would leave Azure CLI waiting on stdin.
+    async callCliLogin(args: string[], methodName: string, stdinCredential?: { flag: string; value: string }) {
         core.info(`Attempting Azure CLI login by using ${methodName}...`);
         args.unshift("login");
+        let stderr = "";
+        const loginOptions: ExecOptions = {
+            ...this.loginOptions,
+            listeners: {
+                ...this.loginOptions.listeners,
+                stderr: (data: Buffer) => {
+                    stderr += data.toString();
+                    this.loginOptions.listeners?.stderr?.(data);
+                }
+            }
+        };
+        if (stdinCredential) {
+            args.push(`${stdinCredential.flag}=@-`);
+            loginOptions.input = Buffer.from(stdinCredential.value ?? "");
+        }
         if (this.loginConfig.allowNoSubscriptionsLogin) {
             args.push("--allow-no-subscriptions");
         }
-        await this.executeAzCliCommand(args, true, this.loginOptions);
+        try {
+            await this.executeAzCliCommand(args, true, loginOptions);
+        }
+        catch (error) {
+            // Azure CLI reports this when it receives an empty value, which here means stdin didn't reach it.
+            if (stdinCredential && stderr.includes(AzureCliLogin.NO_STDIN_VALUE_ERROR)) {
+                throw new Error("Azure CLI did not receive the login value. This action passes it to Azure CLI through standard input. If 'az' on this runner is a wrapper script (for example, one that runs Azure CLI in a Docker container), make sure it forwards standard input to Azure CLI.");
+            }
+            throw error;
+        }
         if (this.loginConfig.subscriptionId) {
             await this.setSubscription();
         }
