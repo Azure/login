@@ -1,0 +1,77 @@
+name: 'PR: Login Argument Visibility Check'
+
+# Checks that the built action does not expose the client secret to another OS user through process
+# command lines (/proc/<pid>/cmdline). A separate OS user records every az login command line while
+# the action logs in. The login uses fake values and no secrets, so it is expected to fail; only what
+# the other user could see is checked.
+
+on:
+  pull_request:
+    branches:
+      - master
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  login_argument_check:
+    name: 'Login argument visibility check'
+    runs-on: ubuntu-latest
+    # Fails fast if az login ever waits on stdin that is never sent.
+    timeout-minutes: 10
+    env:
+      # Placeholder values only. Nothing here is a real credential, and the login is expected to fail.
+      FAKE_CLIENT_SECRET: fake-client-secret-for-argument-check
+      FAKE_CLIENT_ID: 00000000-0000-0000-0000-000000000001
+      FAKE_TENANT_ID: 00000000-0000-0000-0000-000000000002
+      FAKE_SUBSCRIPTION_ID: 00000000-0000-0000-0000-000000000003
+    steps:
+
+    - name: 'Checking out repo code'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set Node.js 24.x for GitHub Action
+      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      with:
+        node-version: 24.x
+
+    - name: 'Build'
+      run: |
+        npm ci
+        npm run build
+
+    - name: 'Start watcher as a separate OS user'
+      run: |
+        sudo useradd -m watcher
+        mkdir -p /tmp/watch && chmod 1777 /tmp/watch
+        # Records the command line of any az service principal login. '[-]-' stops grep matching itself.
+        sudo -u watcher nohup bash -c 'while [ ! -f /tmp/watch/stop ]; do for f in $(grep -a -l -e "[-]-service-principal" /proc/[0-9]*/cmdline 2> /dev/null); do { tr "\0" " " < "$f"; echo; } 2> /dev/null; done; done > /tmp/watch/cmdlines.log' > /dev/null 2>&1 &
+        sleep 1
+
+    - name: 'Log in with a fake client secret'
+      continue-on-error: true
+      uses: ./
+      with:
+        creds: '{"clientId":"${{ env.FAKE_CLIENT_ID }}","clientSecret":"${{ env.FAKE_CLIENT_SECRET }}","subscriptionId":"${{ env.FAKE_SUBSCRIPTION_ID }}","tenantId":"${{ env.FAKE_TENANT_ID }}"}'
+
+    - name: 'Check the client secret was not visible to the watcher'
+      run: |
+        touch /tmp/watch/stop
+        sleep 2
+        log=/tmp/watch/cmdlines.log
+        echo "az login command lines seen by the watcher (secret replaced):"
+        { sed "s/$FAKE_CLIENT_SECRET/<SECRET>/g" "$log" | grep . | sort -u; } || true
+        if grep -qF -- "$FAKE_CLIENT_SECRET" "$log"; then
+          echo "::error::The client secret was visible to another OS user."
+          exit 1
+        fi
+        if ! grep -q -- '--password=@-' "$log"; then
+          echo "::error::No az login using '--password=@-' was seen, so the check is inconclusive."
+          exit 1
+        fi
+        echo "The client secret was not visible to another OS user."

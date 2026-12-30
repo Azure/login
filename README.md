@@ -863,9 +863,10 @@ In both cases, set the federated credential Subject to exactly match the `subjec
 
 ### Don't share self-hosted runner hosts
 
-We recommend running jobs that use this action on hosts that aren't shared with untrusted users or other runners, such as GitHub-hosted runners, a dedicated VM, or [ephemeral runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) that each run on a fresh, isolated VM. An ephemeral runner on its own isn't enough: a single-job runner can still share a host with other runners, and GitHub notes that re-using hardware for ephemeral runners can expose information from the environment. On a shared host, other users can get access to your Azure identity whichever login method you use:
+We recommend running jobs that use this action on hosts that aren't shared with untrusted users or other runners, such as GitHub-hosted runners, a dedicated VM, or [ephemeral runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) that each run on a fresh, isolated VM. An ephemeral runner on its own isn't enough: a single-job runner can still share a host with other runners, and GitHub notes that re-using hardware for ephemeral runners can expose information from the environment. On a shared host, other users may be able to get access to your Azure identity:
 
-- **Client secret or OIDC:** this action passes the credential to `az login` as a command-line argument. By default, Linux lets any local user read another process's command line through `/proc/<pid>/cmdline`. A client secret read this way can be used to sign in as your service principal until it's rotated. OIDC tokens are short-lived, which limits the risk.
+- **Client secret or OIDC (v3.1.0 and earlier, or v2.3.1 and earlier):** these versions pass the credential to `az login` as a command-line argument. By default, Linux lets any local user read another process's command line through `/proc/<pid>/cmdline`, so other users on the host could read it. Later versions pass the credential through standard input instead. Workflows using `@v3` or `@v2` get this automatically; workflows pinned to an exact version or commit SHA need to be updated. A client secret that is exposed can be used to sign in as your service principal until it's rotated. OIDC tokens are short-lived, which limits the risk.
+- **The runner's own OS user and root:** these accounts have other ways to reach the job's credentials, whichever version or login method you use, so only run trusted code under them.
 - **Managed identity:** any user or process on the VM can request a token for the VM's managed identity. See [managed identity security boundary](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-use-vm-token).
 
 GitHub-hosted runners run each job on a fresh VM, so they aren't affected.
@@ -875,7 +876,7 @@ GitHub-hosted runners run each job on a fresh VM, so they aren't affected.
 At a minimum, do the following (step 2 is for Linux runners only):
 
 1. **Run each runner as its own OS user.** Runners that share a user share the same Azure CLI login, and can read or change each other's credentials. If you start the runner as a service, use the [optional user argument](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/configure-the-application#installing-the-service).
-2. **On Linux, mount `/proc` with `hidepid=2`** so users can't see other users' processes. This step applies only to Linux runners; `/proc` and `hidepid` don't exist on Windows or macOS. To check the current setting, run `findmnt -no OPTIONS /proc`. If the output has no `hidepid` option, or shows `hidepid=0` or `hidepid=off`, the host is exposed.
+2. **On Linux, mount `/proc` with `hidepid=2`** so users can't see other users' processes or their command-line arguments. This protects credentials passed as arguments by v3.1.0 and earlier (or v2.3.1 and earlier) of this action, and by other tools in your workflow. This step applies only to Linux runners; `/proc` and `hidepid` don't exist on Windows or macOS. To check the current setting, run `findmnt -no OPTIONS /proc`. If the output has no `hidepid` option, or shows `hidepid=0` or `hidepid=off`, other users on the host can read process command lines.
 
    ```bash
    # Apply now (lost on reboot)
@@ -888,7 +889,7 @@ At a minimum, do the following (step 2 is for Linux runners only):
    proc /proc proc defaults,hidepid=2 0 0
    ```
 
-   Some system services need to see other users' processes and can stop working with `hidepid=2`. Use the `gid=` mount option to give a trusted group full visibility, and test the change before rolling it out. See the [`proc(5)` man page](https://man7.org/linux/man-pages/man5/proc.5.html).
+   Some system services need to see other users' processes and can stop working with `hidepid=2`. You can use the `gid=` mount option to give a group full visibility, but members of that group can read every process's command line, including credentials passed as arguments. Only add service accounts that need it, never accounts that run workflow jobs. Test the change before rolling it out. See the [`proc(5)` man page](https://man7.org/linux/man-pages/man5/proc.5.html).
 
 ### Limit the impact of an exposed credential
 

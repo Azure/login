@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Azure login (provisioning)
-      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
       with:
         creds: ${{ secrets.PROVISION_CREDS }}
     - name: Create resource group
@@ -686,7 +686,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Azure login (provisioning)
-      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
       with:
         creds: ${{ secrets.PROVISION_CREDS }}
     - name: Delete resource group
