@@ -16,12 +16,12 @@ export default class AzPSScriptBuilder {
         return path.join(__dirname, 'AzPSLogin.ps1');
     }
 
-    static getImportLatestModuleScript(moduleName: string): string {
+    static getImportLatestAzAccountsScript(): string {
         let script = `try {
             $ErrorActionPreference = "Stop"
             $WarningPreference = "SilentlyContinue"
             $output = @{}
-            $latestModulePath = (Get-Module -Name '${moduleName}' -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1).Path
+            $latestModulePath = (Get-Module -Name 'Az.Accounts' -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1).Path
             Import-Module -Name $latestModulePath
             $output['Success'] = $true
             $output['Result'] = $latestModulePath
