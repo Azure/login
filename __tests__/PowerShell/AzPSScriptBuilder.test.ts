@@ -19,9 +19,10 @@ describe("Building the Az PS login invocation", () => {
         cleanEnv();
     });
 
-    test('getImportLatestModuleScript still emits the interpolated module-import script', () => {
-        expect(AzPSScriptBuilder.getImportLatestModuleScript("TestModule")).toContain("(Get-Module -Name 'TestModule' -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1).Path");
-        expect(AzPSScriptBuilder.getImportLatestModuleScript("TestModule")).toContain("Import-Module -Name $latestModulePath");
+    test('getImportLatestAzAccountsScript emits the Az.Accounts import script', () => {
+        const script = AzPSScriptBuilder.getImportLatestAzAccountsScript();
+        expect(script).toContain("(Get-Module -Name 'Az.Accounts' -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1).Path");
+        expect(script).toContain("Import-Module -Name $latestModulePath");
     });
 
     test('getScriptPath resolves to AzPSLogin.ps1 next to the compiled module', () => {
