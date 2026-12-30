@@ -45,7 +45,7 @@ export class AzPSUtils {
     }
     
     static async importLatestAzAccounts() {
-        let importLatestAccountsScript: string = AzPSScriptBuilder.getImportLatestModuleScript(AzPSConstants.AzAccounts);
+        let importLatestAccountsScript: string = AzPSScriptBuilder.getImportLatestAzAccountsScript();
         core.debug(`The script to import the latest Az.Accounts: ${importLatestAccountsScript}`);
         let azAccountsPath: string = await AzPSUtils.runPSScript(importLatestAccountsScript);
         core.debug(`The latest Az.Accounts used: ${azAccountsPath}`);
